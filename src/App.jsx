@@ -723,7 +723,7 @@ export default function RenewalPipeline() {
         {/* Dashboard table */}
         {view==="dashboard"&&(
           <table style={S.table}>
-            <thead><tr>{["","Account","Acct Mgr","Producer","LOB","Carrier","Expiration","Days Out","Premium","Current Milestone","Progress","Status"].map(h=><th key={h} style={S.th}>{h}</th>)}</tr></thead>
+            <thead><tr>{["","Account","Acct Mgr","Producer","LOB","Carrier","Expiration","Days Out","Premium","Next Milestone","Progress","Status"].map(h=><th key={h} style={S.th}>{h}</th>)}</tr></thead>
             <tbody>
               {filtered.map(a=>(
                 <tr key={a.id} style={{background:a.health==="red"?"#1a0a0a":"#0f1629",borderBottom:"1px solid #131c2e",cursor:"pointer"}}
@@ -732,7 +732,13 @@ export default function RenewalPipeline() {
                   onMouseLeave={e=>e.currentTarget.style.background=a.health==="red"?"#1a0a0a":"#0f1629"}>
                   <td style={S.td}><span style={S.dot(a.health)} title={a.healthReason||SL[a.health]}/></td>
                   <td style={{...S.td,color:"#e2e8f0",fontWeight:600}}>{a.name}{syncing[a.id]&&<span style={{color:"#475569",fontSize:9,marginLeft:6}}>saving</span>}</td>
-                  <td style={{...S.td,color:"#60a5fa",fontWeight:600}}>{a.accountManager}</td>
+                  <td style={S.td} onClick={e=>e.stopPropagation()}>
+                    <select value={a.accountManager}
+                      onChange={e=>upd(a.id, x=>({...x, accountManager:e.target.value}))}
+                      style={{background:"#0b1120",color:"#60a5fa",fontWeight:600,border:"1px solid #1e293b",borderRadius:6,padding:"3px 6px",fontSize:12,cursor:"pointer"}}>
+                      {(ACCOUNT_MANAGERS.includes(a.accountManager)||!a.accountManager?ACCOUNT_MANAGERS:[a.accountManager,...ACCOUNT_MANAGERS]).map(m=><option key={m} value={m} style={{color:"#e2e8f0"}}>{m}</option>)}
+                    </select>
+                  </td>
                   <td style={{...S.td,color:"#94a3b8"}}>{a.agent}</td>
                   <td style={{...S.td,color:"#94a3b8"}}>{a.lob}</td>
                   <td style={{...S.td,color:"#64748b"}}>{a.masterCompany}</td>
