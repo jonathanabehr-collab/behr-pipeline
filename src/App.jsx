@@ -1,38 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
-
-const SUPABASE_URL      = "https://fkrkdkizdgrwvmmnlacz.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_c8iiZCtqVZ5bC9rMWByfsQ_qPtHafpS";
-
-const sb = (() => {
-  const h = () => ({ "Content-Type":"application/json", apikey:SUPABASE_ANON_KEY, Authorization:`Bearer ${SUPABASE_ANON_KEY}` });
-  const base = `${SUPABASE_URL}/rest/v1`;
-  async function req(method, path, body, extra={}) {
-    const res = await fetch(`${base}${path}`, { method, headers:{...h(),...extra}, body:body!=null?JSON.stringify(body):undefined });
-    if (!res.ok) throw new Error(await res.text());
-    const t = await res.text();
-    return t ? JSON.parse(t) : null;
-  }
-  return {
-    select: (table, q="")    => req("GET",    `/${table}?${q}`),
-    insert: (table, row)     => req("POST",   `/${table}`, row, { Prefer:"return=representation" }),
-    update: (table, id, row) => req("PATCH",  `/${table}?id=eq.${id}`, row),
-    delete: (table, id)      => req("DELETE", `/${table}?id=eq.${id}`),
-    realtime(onEvent) {
-      const wsUrl = `${SUPABASE_URL.replace(/^https/,"wss").replace(/^http/,"ws")}/realtime/v1/websocket?apikey=${SUPABASE_ANON_KEY}&vsn=1.0.0`;
-      let ws, hb;
-      try {
-        ws = new WebSocket(wsUrl);
-        ws.onopen = () => {
-          ws.send(JSON.stringify({ topic:"realtime:public", event:"phx_join", payload:{ config:{ postgres_changes:[{ event:"*", schema:"public" }] } }, ref:"1" }));
-          hb = setInterval(() => ws.readyState===1 && ws.send(JSON.stringify({ topic:"phoenix", event:"heartbeat", payload:{}, ref:"hb" })), 25000);
-        };
-        ws.onmessage = (e) => { try { const m=JSON.parse(e.data); if(m.event==="postgres_changes") onEvent(m.payload?.data||{}); } catch{} };
-        ws.onerror = () => {};
-      } catch{}
-      return () => { clearInterval(hb); ws?.close(); };
-    },
-  };
-})();
+import { db as sb } from "./api";
 
 // ── Milestones ────────────────────────────────────────────────────────────────
 // dueDays: days BEFORE expiration the milestone is due (positive = before, negative = after)
@@ -237,8 +204,8 @@ export default function RenewalPipeline() {
     async function load() {
       try {
         const [accts, arch] = await Promise.all([
-          sb.select("accounts", "order=created_at.asc"),
-          sb.select("archived_accounts", "order=created_at.asc"),
+          sb.select("accounts"),
+          sb.select("archived_accounts"),
         ]);
         setAccounts((accts||[]).map(dbToAccount));
         setArchived((arch||[]).map(dbToArchived));
@@ -247,21 +214,10 @@ export default function RenewalPipeline() {
     load();
   }, []);
 
-  useEffect(() => {
-    const unsub = sb.realtime((change) => {
-      const { eventType, table, new:nr, old:or } = change;
-      if (table==="accounts") {
-        if (eventType==="INSERT") setAccounts(p => p.find(x=>x.id===nr.id)?p:[...p,dbToAccount(nr)]);
-        if (eventType==="UPDATE") setAccounts(p => p.map(x=>x.id===nr.id?dbToAccount(nr):x));
-        if (eventType==="DELETE") setAccounts(p => p.filter(x=>x.id!==or.id));
-      }
-      if (table==="archived_accounts") {
-        if (eventType==="INSERT") setArchived(p => p.find(x=>x.id===nr.id)?p:[...p,dbToArchived(nr)]);
-        if (eventType==="UPDATE") setArchived(p => p.map(x=>x.id===nr.id?dbToArchived(nr):x));
-      }
-    });
-    return unsub;
-  }, []);
+  useEffect(() => sb.poll((accts, arch) => {
+    setAccounts(accts.map(dbToAccount));
+    setArchived(arch.map(dbToArchived));
+  }), []);
 
   function upd(id, fn) {
     let updated;
@@ -270,7 +226,7 @@ export default function RenewalPipeline() {
       if (!updated) return;
       setSyncing(p=>({...p,[id]:true}));
       try { await sb.update("accounts", id, accountToDb(updated)); }
-      catch(e) { console.error("Save failed:",e); }
+      catch(e) { console.error("Save failed:",e); alert("Not saved: "+e.message); }
       finally { setSyncing(p=>{const n={...p};delete n[id];return n;}); }
     }, 0);
   }
