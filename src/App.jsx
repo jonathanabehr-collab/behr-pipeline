@@ -19,7 +19,18 @@ const AGENTS           = ["JB","GM","TS","JG","Gerald"];
 const ACCOUNT_MANAGERS = ["Gabriella","Mawi"];
 const POLICY_TYPES     = ["New","Renewal"];
 
-function getDaysOut(d) { return Math.ceil((new Date(d) - new Date()) / 86400000); }
+// "2027-03-01" is a calendar date. new Date() would read it as UTC, which is the
+// evening before in US time zones, so build it in local time instead.
+function parseDay(d) {
+  const [y, m, day] = String(d || "").slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, day);
+}
+function formatDay(d) { return d ? parseDay(d).toLocaleDateString() : "—"; }
+function getDaysOut(d) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((parseDay(d) - today) / 86400000);
+}
 
 function getHealth(a) {
   const d = getDaysOut(a.expirationDate);
@@ -253,7 +264,7 @@ export default function RenewalPipeline() {
   async function closeOut(acctId) {
     const a = accounts.find(x=>x.id===acctId); if(!a) return;
     const entry = {
-      year: new Date(a.expirationDate).getFullYear(),
+      year: parseDay(a.expirationDate).getFullYear(),
       expirationDate: a.expirationDate,
       premium: Number(a.premium),
       boundCarrier: coData.boundCarrier || a.masterCompany,
@@ -461,7 +472,7 @@ export default function RenewalPipeline() {
             </div>
             <div style={S.sdSec}>
               <div style={S.sdLabel}>Expiration Date</div>
-              <div style={S.sdBig}>{new Date(acct.expirationDate).toLocaleDateString()}</div>
+              <div style={S.sdBig}>{formatDay(acct.expirationDate)}</div>
               <div style={{color:acct.daysOut<0?"#a855f7":acct.daysOut<30?"#ef4444":"#64748b",fontSize:11,marginTop:2}}>
                 {acct.daysOut<0?`${Math.abs(acct.daysOut)} days past`:`${acct.daysOut} days remaining`}
               </div>
@@ -531,7 +542,7 @@ export default function RenewalPipeline() {
 
             {tab==="details"&&(
               <div style={S.dGrid}>
-                {[["Account Name",acct.name],["Account Manager",acct.accountManager],["Producer",acct.agent],["Policy Type",acct.policyType],["Line of Business",acct.lob],["Master Company",acct.masterCompany],["Policy Number",acct.policyNumber],["Expiration Date",new Date(acct.expirationDate).toLocaleDateString()],["Annual Premium",`$${Number(acct.premium).toLocaleString()}`]].map(([l,v])=>(
+                {[["Account Name",acct.name],["Account Manager",acct.accountManager],["Producer",acct.agent],["Policy Type",acct.policyType],["Line of Business",acct.lob],["Master Company",acct.masterCompany],["Policy Number",acct.policyNumber],["Expiration Date",formatDay(acct.expirationDate)],["Annual Premium",`$${Number(acct.premium).toLocaleString()}`]].map(([l,v])=>(
                   <div key={l} style={S.dField}><div style={S.fLbl}>{l}</div><div style={S.fVal}>{v}</div></div>
                 ))}
               </div>
@@ -698,7 +709,7 @@ export default function RenewalPipeline() {
                   <td style={{...S.td,color:"#94a3b8"}}>{a.agent}</td>
                   <td style={{...S.td,color:"#94a3b8"}}>{a.lob}</td>
                   <td style={{...S.td,color:"#64748b"}}>{a.masterCompany}</td>
-                  <td style={{...S.td,color:"#94a3b8"}}>{new Date(a.expirationDate).toLocaleDateString()}</td>
+                  <td style={{...S.td,color:"#94a3b8"}}>{formatDay(a.expirationDate)}</td>
                   <td style={{...S.td,color:a.daysOut<0?"#a855f7":a.daysOut<30?"#ef4444":a.daysOut<60?"#f59e0b":"#94a3b8",fontWeight:600}}>
                     {a.daysOut<0?`+${Math.abs(a.daysOut)}d`:`${a.daysOut}d`}
                   </td>
