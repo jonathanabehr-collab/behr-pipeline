@@ -78,6 +78,9 @@ function getCurrentStage(a) {
   return MILESTONES[Math.min(idx + 1, MILESTONES.length - 1)];
 }
 
+// Bound policies wait on the Bound screen until post-bind work is done and they are archived.
+function isBound(a) { return !!(a.milestones.policy_bound || a.milestones.post_bind); }
+
 function getProgress(a) {
   const done = MILESTONES.filter(m => a.milestones[m.id]).length;
   return { completed: done, total: MILESTONES.length };
@@ -193,6 +196,7 @@ export default function RenewalPipeline() {
   const [dbErr,    setDbErr]    = useState(null);
   const [syncing,  setSyncing]  = useState({});
   const [view,     setView]     = useState("dashboard");
+  const [listView, setListView] = useState("dashboard"); // the screen an account was opened from
   const [selId,    setSelId]    = useState(null);
   const [tab,      setTab]      = useState("milestones");
   const [fAM,      setFAM]      = useState("All");
@@ -258,7 +262,7 @@ export default function RenewalPipeline() {
   async function deleteAccount(acctId) {
     try { await sb.delete("accounts", acctId); setAccounts(p=>p.filter(x=>x.id!==acctId)); }
     catch(e) { alert("Error: "+e.message); return; }
-    setShowDelete(false); setView("dashboard"); setSelId(null);
+    setShowDelete(false); setView(listView); setSelId(null);
   }
 
   async function closeOut(acctId) {
@@ -288,7 +292,7 @@ export default function RenewalPipeline() {
       await sb.delete("accounts", acctId);
       setAccounts(p=>p.filter(x=>x.id!==acctId));
     } catch(e) { alert("Error archiving: "+e.message); return; }
-    setShowCO(false); setCoData({boundCarrier:"",boundPremium:"",notes:""}); setView("dashboard"); setSelId(null);
+    setShowCO(false); setCoData({boundCarrier:"",boundPremium:"",notes:""}); setView(listView); setSelId(null);
   }
 
   function parseImportFile(file) {
@@ -377,26 +381,34 @@ export default function RenewalPipeline() {
     healthReason: getHealthReason(a),
     progress:     getProgress(a),
     currentStage: getCurrentStage(a),
+    bound:        isBound(a),
   })), [accounts]);
 
   const acct = useMemo(() => selId ? enriched.find(a=>a.id===selId)||null : null, [enriched,selId]);
 
-  const filtered = useMemo(() => enriched.filter(a => {
+  // Dashboard and Worklist show accounts not yet bound. The Bound screen shows the rest.
+  const onBound  = view==="bound";
+  const onScreen = useMemo(() => enriched.filter(a => a.bound===onBound), [enriched,onBound]);
+  const boundAll = useMemo(() => enriched.filter(a => a.bound), [enriched]);
+
+  const matches = useMemo(() => enriched.filter(a => {
     if (fAM!=="All" && a.accountManager!==fAM) return false;
     if (fAgent!=="All" && a.agent!==fAgent) return false;
     if (fHealth!=="All" && a.health!==fHealth) return false;
     if (search && !a.name.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   }).sort((a,b) => a.daysOut - b.daysOut), [enriched,fAM,fAgent,fHealth,search]);
+  const filtered  = matches.filter(a => a.bound===onBound);
+  const elsewhere = matches.length - filtered.length;
 
   const stats = useMemo(() => ({
-    total:    enriched.length,
-    red:      enriched.filter(a=>a.health==="red").length,
-    yellow:   enriched.filter(a=>a.health==="yellow").length,
-    green:    enriched.filter(a=>a.health==="green").length,
-    tPrem:    enriched.reduce((s,a)=>s+Number(a.premium),0),
-    rPrem:    enriched.filter(a=>a.health==="red").reduce((s,a)=>s+Number(a.premium),0),
-  }), [enriched]);
+    total:    onScreen.length,
+    red:      onScreen.filter(a=>a.health==="red").length,
+    yellow:   onScreen.filter(a=>a.health==="yellow").length,
+    green:    onScreen.filter(a=>a.health==="green").length,
+    tPrem:    onScreen.reduce((s,a)=>s+Number(a.premium),0),
+    rPrem:    onScreen.filter(a=>a.health==="red").reduce((s,a)=>s+Number(a.premium),0),
+  }), [onScreen]);
 
   // Stage pipeline counts — group by current milestone
   const stageCounts = useMemo(() => MILESTONES.map(m => ({
@@ -405,7 +417,7 @@ export default function RenewalPipeline() {
     premium: enriched.filter(a=>a.currentStage.id===m.id).reduce((x,a)=>x+Number(a.premium),0),
   })), [enriched]);
 
-  function openAccount(a) { setSelId(a.id); setTab("milestones"); setView("account"); }
+  function openAccount(a) { setListView(view); setSelId(a.id); setTab("milestones"); setView("account"); }
   function clearFilters() { setFAM("All"); setFAgent("All"); setFHealth("All"); setSearch(""); }
   const hasF = fAM!=="All"||fAgent!=="All"||fHealth!=="All"||search;
   const allDone = acct && MILESTONES.every(m=>acct.milestones[m.id]);
@@ -429,13 +441,13 @@ export default function RenewalPipeline() {
 
   // ── Account detail view ─────────────────────────────────────────────────────
   if (view==="account") {
-    if (!acct) { setView("dashboard"); return null; }
+    if (!acct) { setView(listView); return null; }
     const isSaving = !!syncing[acct.id];
     return (
       <div style={S.app}>
         <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
         <div style={S.dHead}>
-          <button style={S.backBtn} onClick={()=>setView("dashboard")}>← Back</button>
+          <button style={S.backBtn} onClick={()=>setView(listView)}>← Back</button>
           <div>
             <div style={{color:"#e2e8f0",fontSize:16,fontWeight:700,display:"flex",alignItems:"center",gap:10}}>
               {acct.name}
@@ -621,9 +633,10 @@ export default function RenewalPipeline() {
           <span style={S.logoSub}>/ RENEWAL PIPELINE</span>
         </div>
         <div style={{display:"flex",gap:4,alignItems:"center"}}>
-          {["dashboard","worklist","archive"].map(v=>(
+          {["dashboard","worklist","bound","archive"].map(v=>(
             <button key={v} style={S.navBtn(view===v)} onClick={()=>setView(v)}>
               {v.charAt(0).toUpperCase()+v.slice(1)}
+              {v==="bound"&&boundAll.length>0&&<span title={boundAll.some(a=>a.health==="red")?"Some bound accounts are behind":undefined} style={{color:boundAll.some(a=>a.health==="red")?"#ef4444":"#a855f7",marginLeft:4}}>({boundAll.length})</span>}
               {v==="archive"&&archived.length>0&&<span style={{color:"#6366f1",marginLeft:4}}>({archived.length})</span>}
             </button>
           ))}
@@ -636,11 +649,11 @@ export default function RenewalPipeline() {
         {/* Stat cards */}
         <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:"12px",marginBottom:"20px"}}>
           {[
-            {label:"Total Pipeline",  val:stats.total,                          color:"#60a5fa",sub:"active accounts",      fn:()=>{clearFilters();setView("dashboard");}},
-            {label:"Behind Schedule", val:stats.red,                            color:"#ef4444",sub:"need immediate action", fn:()=>{setFHealth("red");setView("dashboard");}},
-            {label:"At Risk",         val:stats.yellow,                         color:"#f59e0b",sub:"action needed soon",    fn:()=>{setFHealth("yellow");setView("dashboard");}},
-            {label:"On Track",        val:stats.green,                          color:"#10b981",sub:"progressing well",      fn:()=>{setFHealth("green");setView("dashboard");}},
-            {label:"Premium at Risk", val:`$${(stats.rPrem/1000).toFixed(0)}k`, color:"#ef4444",sub:`of $${(stats.tPrem/1000).toFixed(0)}k total`, fn:()=>{setFHealth("red");setView("dashboard");}},
+            {label:onBound?"Bound Accounts":"Total Pipeline", val:stats.total,          color:"#60a5fa",sub:onBound?"not yet archived":"not yet bound", fn:()=>{clearFilters();setView(onBound?"bound":"dashboard");}},
+            {label:"Behind Schedule", val:stats.red,                            color:"#ef4444",sub:"need immediate action", fn:()=>{setFHealth("red");setView(onBound?"bound":"dashboard");}},
+            {label:"At Risk",         val:stats.yellow,                         color:"#f59e0b",sub:"action needed soon",    fn:()=>{setFHealth("yellow");setView(onBound?"bound":"dashboard");}},
+            {label:"On Track",        val:stats.green,                          color:"#10b981",sub:"progressing well",      fn:()=>{setFHealth("green");setView(onBound?"bound":"dashboard");}},
+            {label:"Premium at Risk", val:`$${(stats.rPrem/1000).toFixed(0)}k`, color:"#ef4444",sub:`of $${(stats.tPrem/1000).toFixed(0)}k total`, fn:()=>{setFHealth("red");setView(onBound?"bound":"dashboard");}},
           ].map(({label,val,color,sub,fn})=>(
             <div key={label} style={S.statCard(color)} onClick={fn} onMouseEnter={e=>e.currentTarget.style.opacity="0.8"} onMouseLeave={e=>e.currentTarget.style.opacity="1"}>
               <div style={S.sLabel}>{label}</div>
@@ -654,7 +667,7 @@ export default function RenewalPipeline() {
         {view==="dashboard"&&(
           <div style={{display:"grid",gridTemplateColumns:"repeat(8,1fr)",gap:6,marginBottom:20}}>
             {stageCounts.map(m=>(
-              <div key={m.id} style={{background:"#0f1629",border:`1px solid ${m.color}33`,borderTop:`2px solid ${m.color}`,borderRadius:4,padding:"8px 10px",cursor:"pointer"}} onClick={()=>{}}>
+              <div key={m.id} style={{background:"#0f1629",border:`1px solid ${m.color}33`,borderTop:`2px solid ${m.color}`,borderRadius:4,padding:"8px 10px",cursor:m.id==="post_bind"?"pointer":"default"}} onClick={m.id==="post_bind"?()=>setView("bound"):undefined}>
                 <div style={{color:m.color,fontSize:9,letterSpacing:"0.05em",textTransform:"uppercase",marginBottom:4,lineHeight:1.3}}>{m.label}</div>
                 <div style={{color:"#e2e8f0",fontSize:18,fontWeight:700}}>{m.count}</div>
                 <div style={{color:"#475569",fontSize:10}}>${(m.premium/1000).toFixed(0)}k</div>
@@ -687,8 +700,19 @@ export default function RenewalPipeline() {
           </div>
         )}
 
-        {/* Dashboard table */}
-        {view==="dashboard"&&(
+        {/* So a search never looks like the account is missing */}
+        {view!=="archive"&&search&&elsewhere>0&&(
+          <button style={{...S.backBtn,marginBottom:12}} onClick={()=>setView(onBound?"dashboard":"bound")}>
+            {elsewhere} more {elsewhere===1?"match":"matches"} on the {onBound?"Dashboard":"Bound screen"} →
+          </button>
+        )}
+
+        {onBound&&boundAll.length===0&&(
+          <div style={{color:"#475569",padding:"40px 0",textAlign:"center"}}>No bound accounts right now. Accounts appear here when Policy Bound is checked off.</div>
+        )}
+
+        {/* Dashboard and Bound table */}
+        {(view==="dashboard"||(onBound&&boundAll.length>0))&&(
           <table style={S.table}>
             <thead><tr>{["","Account","Acct Mgr","Producer","LOB","Carrier","Expiration","Days Out","Premium","Next Milestone","Progress","Status"].map(h=><th key={h} style={S.th}>{h}</th>)}</tr></thead>
             <tbody>
@@ -715,7 +739,7 @@ export default function RenewalPipeline() {
                   </td>
                   <td style={{...S.td,color:"#60a5fa"}}>${Number(a.premium).toLocaleString()}</td>
                   <td style={S.td}>
-                    <span style={{background:`${a.currentStage.color}22`,color:a.currentStage.color,border:`1px solid ${a.currentStage.color}44`,padding:"2px 8px",borderRadius:10,fontSize:10,whiteSpace:"nowrap"}}>{a.currentStage.label}</span>
+                    <span style={{background:`${a.currentStage.color}22`,color:a.currentStage.color,border:`1px solid ${a.currentStage.color}44`,padding:"2px 8px",borderRadius:10,fontSize:10,whiteSpace:"nowrap"}}>{a.progress.completed===a.progress.total?"Ready to Archive":a.currentStage.label}</span>
                   </td>
                   <td style={S.td}>
                     <div style={{display:"flex",alignItems:"center",gap:6}}>
